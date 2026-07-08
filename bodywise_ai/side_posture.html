@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Side Posture Analysis</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+  <style>
+    body {
+      font-family: Arial;
+      text-align: center;
+      background: #0f172a;
+      color: white;
+    }
+    canvas {
+      margin-top: 20px;
+      border: 1px solid #444;
+    }
+  </style>
+</head>
+
+<body>
+
+<h2>Side View Posture Analysis</h2>
+
+<input type="file" id="upload" accept="image/*" />
+<br>
+
+<canvas id="canvas" width="640" height="480"></canvas>
+
+<h3 id="score">Score: --</h3>
+<h4 id="issues"></h4>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+// ---------- HELPERS ----------
+
+function dist(a, b) {
+  return Math.sqrt((a.x - b.x)**2 + (a.y - b.y)**2);
+}
+
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+// ---------- MEDIAPIPE ----------
+
+const pose = new Pose({
+  locateFile: (file) =>
+    `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+});
+
+pose.setOptions({
+  staticImageMode: true,
+  modelComplexity: 2,
+  smoothLandmarks: true,
+  minDetectionConfidence: 0.6
+});
+
+pose.onResults((res) => {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height);
+
+  if (!res.poseLandmarks) return;
+
+  const lm = res.poseLandmarks;
+
+  drawConnectors(ctx, lm, POSE_CONNECTIONS, { color: "#00FFAA" });
+  drawLandmarks(ctx, lm, { color: "#00FFFF" });
+
+  // ---------- USE ONE SIDE (RIGHT SIDE) ----------
+  const shoulder = lm[12];
+  const hip = lm[24];
+  const knee = lm[26];
+  const ankle = lm[28];
+  const ear = lm[8];
+
+  // Check visibility
+  if (
+    shoulder.visibility < 0.6 ||
+    hip.visibility < 0.6 ||
+    knee.visibility < 0.6
+  ) {
+    document.getElementById("issues").innerText =
+      "Side not visible properly. Try turning sideways.";
+    return;
+  }
+
+  // ---------- BODY HEIGHT ----------
+  const bodyHeight = dist(shoulder, ankle);
+
+  // ---------- IDEAL VERTICAL LINE ----------
+  // Reference = straight vertical through hip
+
+  // Head forward (ear vs shoulder)
+  const headForward = Math.abs(ear.x - shoulder.x) / bodyHeight;
+
+  // Shoulder forward (shoulder vs hip)
+  const shoulderForward = Math.abs(shoulder.x - hip.x) / bodyHeight;
+
+  // Knee alignment (knee vs hip)
+  const kneeForward = Math.abs(knee.x - hip.x) / bodyHeight;
+
+  // ---------- SCORING ----------
+  let score = 10;
+
+  score -= headForward * 20;
+  score -= shoulderForward * 20;
+  score -= kneeForward * 10;
+
+  score = clamp(score, 0, 10);
+  score = score.toFixed(2);
+
+  // ---------- ISSUES ----------
+  let issues = [];
+
+  if (headForward > 0.04) issues.push("Forward head posture");
+  if (shoulderForward > 0.04) issues.push("Rounded shoulders");
+  if (kneeForward > 0.05) issues.push("Knee misalignment");
+
+  if (issues.length === 0) issues.push("Good side posture!");
+
+  // ---------- DRAW REFERENCE LINE ----------
+  ctx.strokeStyle = "yellow";
+  ctx.beginPath();
+  ctx.moveTo(hip.x * canvas.width, 0);
+  ctx.lineTo(hip.x * canvas.width, canvas.height);
+  ctx.stroke();
+
+  // ---------- OUTPUT ----------
+  document.getElementById("score").innerText =
+    "Side Posture Score: " + score + " / 10";
+
+  document.getElementById("issues").innerText =
+    issues.join(", ");
+});
+
+// ---------- IMAGE UPLOAD ----------
+document.getElementById("upload").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  const img = new Image();
+
+  img.onload = () => pose.send({ image: img });
+  img.src = URL.createObjectURL(file);
+});
+</script>
+
+</body>
+</html>

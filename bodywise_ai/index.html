@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Professional Posture Analysis</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+  <style>
+    body {
+      font-family: Arial;
+      text-align: center;
+      background: #0f172a;
+      color: white;
+    }
+    canvas {
+      margin-top: 20px;
+      border: 1px solid #444;
+    }
+  </style>
+</head>
+
+<body>
+
+<h2>Advanced Posture Analysis</h2>
+<input type="file" id="upload" accept="image/*" />
+<br>
+
+<canvas id="canvas" width="640" height="480"></canvas>
+
+<h3 id="score">Score: --</h3>
+<h4 id="issues"></h4>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+// ---------- HELPER FUNCTIONS ----------
+
+// Distance
+function dist(a, b) {
+  return Math.sqrt((a.x - b.x)**2 + (a.y - b.y)**2);
+}
+
+// Angle between 2 points
+function angle(p1, p2) {
+  return Math.atan2(p2.y - p1.y, p2.x - p1.x);
+}
+
+// Angle difference (normalized)
+function angleDiff(a1, a2) {
+  let diff = Math.abs(a1 - a2);
+  return Math.min(diff, Math.PI - diff);
+}
+
+// Clamp
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+// ---------- MEDIAPIPE ----------
+
+const pose = new Pose({
+  locateFile: (file) =>
+    `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+});
+
+pose.setOptions({
+  staticImageMode: true,
+  modelComplexity: 2,
+  smoothLandmarks: true,
+  minDetectionConfidence: 0.6
+});
+
+pose.onResults((res) => {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height);
+
+  if (!res.poseLandmarks) return;
+
+  const lm = res.poseLandmarks;
+
+  drawConnectors(ctx, lm, POSE_CONNECTIONS, { color: "#00FFAA" });
+  drawLandmarks(ctx, lm, { color: "#00FFFF" });
+
+  // ---------- LANDMARKS ----------
+  const ls = lm[11];
+  const rs = lm[12];
+  const lh = lm[23];
+  const rh = lm[24];
+  const nose = lm[0];
+
+  // Confidence check
+  if (
+    ls.visibility < 0.6 ||
+    rs.visibility < 0.6 ||
+    lh.visibility < 0.6 ||
+    rh.visibility < 0.6
+  ) {
+    document.getElementById("issues").innerText =
+      "Poor detection. Try better lighting.";
+    return;
+  }
+
+  // ---------- MIDPOINTS ----------
+  const midShoulder = {
+    x: (ls.x + rs.x) / 2,
+    y: (ls.y + rs.y) / 2
+  };
+
+  const midHip = {
+    x: (lh.x + rh.x) / 2,
+    y: (lh.y + rh.y) / 2
+  };
+
+  // Body height (for normalization)
+  const bodyHeight = dist(midShoulder, midHip);
+
+  // ---------- METRICS ----------
+
+  // Shoulder tilt (relative)
+  const shoulderTilt = Math.abs(ls.y - rs.y) / bodyHeight;
+
+  // Hip tilt
+  const hipTilt = Math.abs(lh.y - rh.y) / bodyHeight;
+
+  // Spine vertical alignment
+  const spineVector = angle(midHip, midShoulder);
+  const vertical = -Math.PI / 2;
+  const spineDeviation = angleDiff(spineVector, vertical);
+
+  // Head forward
+  const headOffset = Math.abs(nose.x - midShoulder.x) / bodyHeight;
+
+  // ---------- SCORING ----------
+  let score = 10;
+
+  score -= shoulderTilt * 25;   // sensitive
+  score -= hipTilt * 25;
+  score -= spineDeviation * 8;
+  score -= headOffset * 15;
+
+  score = clamp(score, 0, 10);
+  score = score.toFixed(2);
+
+  // ---------- ISSUES ----------
+  let issues = [];
+
+  if (shoulderTilt > 0.02) issues.push("Shoulder imbalance");
+  if (hipTilt > 0.02) issues.push("Hip imbalance");
+  if (spineDeviation > 0.15) issues.push("Spine misalignment");
+  if (headOffset > 0.04) issues.push("Forward head posture");
+
+  if (issues.length === 0) issues.push("Good posture!");
+
+  // ---------- OUTPUT ----------
+  document.getElementById("score").innerText =
+    "Posture Score: " + score + " / 10";
+
+  document.getElementById("issues").innerText =
+    issues.join(", ");
+});
+
+// ---------- UPLOAD ----------
+document.getElementById("upload").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  const img = new Image();
+
+  img.onload = () => pose.send({ image: img });
+  img.src = URL.createObjectURL(file);
+});
+</script>
+
+</body>
+</html>
